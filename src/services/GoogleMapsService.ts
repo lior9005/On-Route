@@ -1,5 +1,7 @@
 import { Coordinates, RouteLeg } from "../models";
 import { CONFIG } from "../constants/config";
+import { turnsAroundAtStop } from "../utils/distance";
+import { decodePolyline } from "../utils/polylineDecoder";
 
 interface PlaceResult {
   id: string;
@@ -18,6 +20,8 @@ interface DetourRoute {
   leg2: RouteLeg;
   /** Where Google placed the stop on the road (may differ from the requested point) */
   snappedDropoff?: Coordinates;
+  /** The car leaves the stop the way it came (turns around, e.g. in a dead end) */
+  turnsAround: boolean;
 }
 
 type TravelMode = "DRIVE" | "WALK";
@@ -396,7 +400,7 @@ export class GoogleMapsService {
       end,
       [dropoff],
       "DRIVE",
-      "routes.legs.duration,routes.legs.distanceMeters,routes.legs.endLocation",
+      "routes.legs.duration,routes.legs.distanceMeters,routes.legs.endLocation,routes.legs.polyline.encodedPolyline",
       "Failed to compute detour route",
       departureTime,
       trafficAware,
@@ -410,6 +414,13 @@ export class GoogleMapsService {
     }
 
     const snapped = legs[0].endLocation?.latLng;
+    const legPath = (leg: RoutesApiLeg): Coordinates[] =>
+      leg.polyline?.encodedPolyline
+        ? decodePolyline(leg.polyline.encodedPolyline).map((p) => ({
+            lat: p.latitude,
+            lon: p.longitude,
+          }))
+        : [];
 
     return {
       leg1: {
@@ -423,6 +434,12 @@ export class GoogleMapsService {
       snappedDropoff: snapped
         ? { lat: snapped.latitude, lon: snapped.longitude }
         : undefined,
+      turnsAround: turnsAroundAtStop(
+        legPath(legs[0]),
+        legPath(legs[1]),
+        CONFIG.TURN_AROUND_CHECK_METERS,
+        CONFIG.TURN_AROUND_MAX_GAP_METERS,
+      ),
     };
   }
 
@@ -636,6 +653,9 @@ export class GoogleMapsService {
         includedTypes: types,
         languageCode: CONFIG.PLACE_NAMES_LANGUAGE,
         maxResultCount: 20, // API maximum, no pagination
+        // Nearest first: the default (popularity) skips nearby stops in busy
+        // areas for well-known ones up to the radius away
+        rankPreference: "DISTANCE",
         locationRestriction: {
           circle: {
             center: { latitude: location.lat, longitude: location.lon },

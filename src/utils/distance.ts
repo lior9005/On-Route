@@ -101,3 +101,41 @@ export function metersToKilometers(meters: number): number {
 export function secondsToMinutes(seconds: number): number {
   return Math.round(seconds / 60);
 }
+
+/**
+ * The point `meters` along a polyline from its first vertex; null if the
+ * polyline is shorter than that
+ */
+export function pointAlongPolyline(polyline: Coordinates[], meters: number): Coordinates | null {
+  let remaining = meters;
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const from = polyline[i];
+    const to = polyline[i + 1];
+    const segment = haversineDistance(from, to);
+    if (segment > 0 && remaining <= segment) {
+      const t = remaining / segment;
+      return {
+        lat: from.lat + (to.lat - from.lat) * t,
+        lon: from.lon + (to.lon - from.lon) * t,
+      };
+    }
+    remaining -= segment;
+  }
+  return null;
+}
+
+/**
+ * Whether a car arriving along `arriving` and leaving along `leaving` turns
+ * around at the stop: shortly before and shortly after it, it is in the same
+ * place (it leaves the way it came, as at the end of a dead-end street)
+ */
+export function turnsAroundAtStop(
+  arriving: Coordinates[],
+  leaving: Coordinates[],
+  checkMeters: number,
+  maxGapMeters: number,
+): boolean {
+  const before = pointAlongPolyline([...arriving].reverse(), checkMeters);
+  const after = pointAlongPolyline(leaving, checkMeters);
+  return !!before && !!after && haversineDistance(before, after) < maxGapMeters;
+}

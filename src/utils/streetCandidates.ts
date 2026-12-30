@@ -1,11 +1,17 @@
 import { Coordinates, RawCandidate } from "../models";
-import { StreetNetwork } from "../services/OsmService";
+import { OsmWay, StreetLabel, StreetNetwork } from "../services/OsmService";
 import { CONFIG } from "../constants/config";
-import { distanceToPolyline, haversineDistance, samplePolyline } from "./distance";
+import {
+  distanceToPolyline,
+  haversineDistance,
+  pointAlongPolyline,
+  samplePolyline,
+} from "./distance";
 
 /**
  * Turn small streets into candidate meeting points:
- * corners between small streets plus a point every STREET_SAMPLE_INTERVAL_METERS,
+ * corners between small streets, a point every STREET_SAMPLE_INTERVAL_METERS,
+ * and a point just inside each small street where it leaves a big road,
  * within walking distance of the passenger and away from big roads.
  */
 export function buildStreetCandidates(
@@ -14,7 +20,12 @@ export function buildStreetCandidates(
   maxWalkingMeters: number,
   driverRoute: Coordinates[],
 ): RawCandidate[] {
-  const points: Array<{ location: Coordinates; name: string; isIntersection: boolean }> = [];
+  const points: Array<{
+    location: Coordinates;
+    /** Names of the streets the point is on, if no label is found there */
+    fallbackNames: string[];
+    isIntersection: boolean;
+  }> = [];
 
   // Corners: points where 3+ distinct street directions meet. Counting unique
   // neighbouring vertices ignores a street split into several pieces (or
@@ -33,10 +44,9 @@ export function buildStreetCandidates(
   }
   for (const entry of nodes.values()) {
     if (entry.neighbours.size < 3) continue;
-    const names = [...entry.names];
     points.push({
       location: entry.location,
-      name: names.length > 0 ? names.slice(0, 2).join(" & ") : "Street corner",
+      fallbackNames: [...entry.names],
       isIntersection: true,
     });
   }
@@ -44,7 +54,23 @@ export function buildStreetCandidates(
   // Points along each small street
   for (const way of network.smallStreets) {
     for (const location of samplePolyline(way.geometry, CONFIG.STREET_SAMPLE_INTERVAL_METERS)) {
-      points.push({ location, name: way.name ?? "Side street", isIntersection: false });
+      points.push({ location, fallbackNames: way.name ? [way.name] : [], isIntersection: false });
+    }
+  }
+
+  // Just around the corner from a big road: the 100 m samples start at the
+  // street's end, which the big-road buffer drops, so without these the
+  // nearest spot off a main road would be 100 m into the side street
+  for (const way of network.smallStreets) {
+    for (const i of bigRoadJunctions(way, network.bigRoads)) {
+      const forward = way.geometry.slice(i);
+      const backward = way.geometry.slice(0, i + 1).reverse();
+      for (const line of [forward, backward]) {
+        const location = pointAlongPolyline(line, CONFIG.ROAD_ENTRY_OFFSET_METERS);
+        if (location) {
+          points.push({ location, fallbackNames: way.name ? [way.name] : [], isIntersection: false });
+        }
+      }
     }
   }
 
@@ -58,13 +84,73 @@ export function buildStreetCandidates(
     .map((p) => ({
       id: `street:${p.location.lat.toFixed(5)},${p.location.lon.toFixed(5)}`,
       location: p.location,
-      name: p.name,
+      name: pointName(p.location, network.labels, p.fallbackNames, p.isIntersection ? 2 : 1),
       kind: "STREET" as const,
       isIntersection: p.isIntersection,
       onDriverRoute:
         driverRoute.length > 0 &&
         distanceToPolyline(p.location, driverRoute) <= CONFIG.ON_ROUTE_THRESHOLD_METERS,
     }));
+}
+
+/**
+ * Vertex indexes where a small street meets a big road: a vertex shared with
+ * a big road (map tiles put both on the same coordinate), or a street end
+ * touching one
+ */
+function bigRoadJunctions(way: OsmWay, bigRoads: OsmWay[]): number[] {
+  const bigRoadNodes = bigRoadNodeIds(bigRoads);
+  const junctions = new Set<number>();
+  way.nodeIds.forEach((nodeId, i) => {
+    if (bigRoadNodes.has(nodeId)) junctions.add(i);
+  });
+  const last = way.geometry.length - 1;
+  for (const i of [0, last]) {
+    if (
+      i >= 0 &&
+      !junctions.has(i) &&
+      bigRoads.some(
+        (road) => distanceToPolyline(way.geometry[i], road.geometry) <= JUNCTION_TOUCH_METERS,
+      )
+    ) {
+      junctions.add(i);
+    }
+  }
+  return [...junctions];
+}
+
+// A street end this close to a big road joins it
+const JUNCTION_TOUCH_METERS = 5;
+
+const nodeIdCache = new WeakMap<OsmWay[], Set<number>>();
+function bigRoadNodeIds(bigRoads: OsmWay[]): Set<number> {
+  let ids = nodeIdCache.get(bigRoads);
+  if (!ids) {
+    ids = new Set(bigRoads.flatMap((road) => road.nodeIds));
+    nodeIdCache.set(bigRoads, ids);
+  }
+  return ids;
+}
+
+/**
+ * Name a point after the streets whose name labels run through it (nearest
+ * first, up to `maxNames`), so a corner is named after the streets that
+ * actually meet there. Falls back to the names of the street pieces.
+ */
+export function pointName(
+  location: Coordinates,
+  labels: StreetLabel[],
+  fallbackNames: string[],
+  maxNames: number,
+): string {
+  const near = labels
+    .map((label) => ({ name: label.name, distance: distanceToPolyline(location, label.geometry) }))
+    .filter((l) => l.distance <= CONFIG.STREET_NAME_MATCH_METERS)
+    .sort((a, b) => a.distance - b.distance);
+  const names = [...new Set(near.map((l) => l.name))];
+  const chosen = (names.length > 0 ? names : fallbackNames).slice(0, maxNames);
+  if (chosen.length > 0) return chosen.join(" & ");
+  return maxNames > 1 ? "Street corner" : "Side street";
 }
 
 /**

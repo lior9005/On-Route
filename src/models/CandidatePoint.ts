@@ -66,6 +66,8 @@ export interface SearchInfo {
   evaluated: number; // Candidates sent to Google after pre-filtering
   tooFarToWalk: number;
   movedToOtherRoad: number;
+  /** Walk mode: street points where the driver turns around (ranked lower) */
+  turnsAround?: number;
   routeErrors: number;
   /** Bus mode: how many driving routes were searched for stops */
   driveRoutes?: number;
@@ -89,6 +91,8 @@ export interface CandidatePoint {
   leg2: RouteLeg; // Meeting Point (D) → Destination (C)
   passengerLeg: PassengerLeg; // Meeting Point (D) → Passenger Home (B)
   totalDetour: number; // leg1.duration + leg2.duration
+  /** Walk mode: the driver leaves the spot the way they came (dead end or U-turn) */
+  turnsAround?: boolean;
   placeId?: string; // Google Place ID
   name?: string; // e.g., "Main St & 5th Ave"
   kind?: MeetingPointKind;
@@ -102,6 +106,6 @@ export interface CandidatePoint {
 /** Best achievable driving time if the passenger may walk up to maxWalk meters */
 export interface WalkingTradeoffStep {
   maxWalk: number; // meters
-  bestDriveTime: number | null; // seconds (A → point → C); null when nothing is within maxWalk
+  bestDriveTime: number | null; // seconds (A → point → C, + TURN_AROUND_PENALTY_SECONDS where the driver turns around); null when nothing is within maxWalk
   best: CandidatePoint | null; // The meeting point that gives bestDriveTime
 }

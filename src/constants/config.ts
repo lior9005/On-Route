@@ -19,6 +19,16 @@ export const CONFIG = {
   BIG_ROAD_CLASSES: ["motorway", "trunk", "primary", "secondary", "tertiary"],
   STREET_SAMPLE_INTERVAL_METERS: 100, // One candidate point every 100m of street
   BIG_ROAD_BUFFER_METERS: 30, // Skip street points this close to a big road
+  /** Extra point this far into each small street from where it leaves a big road ("just around the corner") */
+  ROAD_ENTRY_OFFSET_METERS: 45,
+  /** Max distance between a point and a street's name label line */
+  STREET_NAME_MATCH_METERS: 15,
+  /** Walk mode: a detour route counts as turning around at the stop if the points this far before and after it... */
+  TURN_AROUND_CHECK_METERS: 30,
+  /** ...are closer than this (the car leaves the way it came: a dead end or a U-turn) */
+  TURN_AROUND_MAX_GAP_METERS: 10,
+  /** Walk mode ranking: a spot where the driver turns around counts this much slower */
+  TURN_AROUND_PENALTY_SECONDS: 60,
   /** Bus stops this close to a motorway (e.g. the Ayalon) are not meeting points: a car can't stop there */
   MOTORWAY_CLASSES: ["motorway"],
   MOTORWAY_STOP_BUFFER_METERS: 25,

@@ -219,6 +219,7 @@ export class RoutingEngine {
       evaluated: preselected.length,
       tooFarToWalk: 0,
       movedToOtherRoad: 0,
+      turnsAround: 0,
       routeErrors: 0,
     };
     this.lastSearchInfo = info;
@@ -278,6 +279,8 @@ export class RoutingEngine {
           placeId: rawCandidate.kind === "BUS_STOP" ? rawCandidate.id : undefined,
           name: rawCandidate.name,
           kind: rawCandidate.kind,
+          // The driver must turn around there (e.g. a dead end): ranked lower
+          turnsAround: rawCandidate.kind === "STREET" && detourRoute.turnsAround,
           extraDriveTime: baseline
             ? Math.max(0, totalDetour - baseline.duration)
             : undefined,
@@ -293,6 +296,7 @@ export class RoutingEngine {
     const validCandidates = detourResults
       .map((r) => (r.status === "fulfilled" ? r.value : null))
       .filter((c): c is CandidatePoint => c !== null);
+    info.turnsAround = validCandidates.filter((c) => c.turnsAround).length;
 
     if (validCandidates.length === 0) {
       const failure = detourResults.find((r) => r.status === "rejected");
@@ -574,6 +578,15 @@ export function rankByCombinedTime(candidates: CandidatePoint[]): CandidatePoint
  * driving time is within `tieSeconds` of the fastest remaining one, the one
  * with the shortest passenger leg.
  */
+/**
+ * Driving time used to compare walk-mode spots: a spot where the driver must
+ * turn around counts TURN_AROUND_PENALTY_SECONDS slower, so a spot on the way
+ * that is about as fast wins
+ */
+export function rankingTime(c: CandidatePoint): number {
+  return c.totalDetour + (c.turnsAround ? CONFIG.TURN_AROUND_PENALTY_SECONDS : 0);
+}
+
 export function rankCandidates(
   candidates: CandidatePoint[],
   tieSeconds: number,
@@ -582,16 +595,16 @@ export function rankCandidates(
   const ranked: CandidatePoint[] = [];
 
   while (remaining.length > 0) {
-    const fastest = Math.min(...remaining.map((c) => c.totalDetour));
+    const fastest = Math.min(...remaining.map(rankingTime));
     let bestIndex = -1;
     remaining.forEach((c, i) => {
-      if (c.totalDetour > fastest + tieSeconds) return;
+      if (rankingTime(c) > fastest + tieSeconds) return;
       const best = bestIndex >= 0 ? remaining[bestIndex] : null;
       if (
         !best ||
         c.passengerLeg.duration < best.passengerLeg.duration ||
         (c.passengerLeg.duration === best.passengerLeg.duration &&
-          c.totalDetour < best.totalDetour)
+          rankingTime(c) < rankingTime(best))
       ) {
         bestIndex = i;
       }
@@ -693,11 +706,11 @@ export function buildWalkingTradeoff(
   for (const maxWalk of limits) {
     let best: CandidatePoint | null = null;
     for (const c of routed) {
-      if (c.passengerLeg.distance <= maxWalk && (!best || c.totalDetour < best.totalDetour)) {
+      if (c.passengerLeg.distance <= maxWalk && (!best || rankingTime(c) < rankingTime(best))) {
         best = c;
       }
     }
-    steps.push({ maxWalk, bestDriveTime: best?.totalDetour ?? null, best });
+    steps.push({ maxWalk, bestDriveTime: best ? rankingTime(best) : null, best });
   }
   return steps;
 }
@@ -730,6 +743,7 @@ export function describeSearch(info: SearchInfo): string {
     info.onHighway && `${info.onHighway} on a highway`,
     info.tooFarToWalk && `${info.tooFarToWalk} too far to walk`,
     info.movedToOtherRoad && `${info.movedToOtherRoad} on another road`,
+    info.turnsAround && `${info.turnsAround} with a U-turn`,
     info.routeErrors && `${info.routeErrors} route errors`,
   ].filter(Boolean);
 

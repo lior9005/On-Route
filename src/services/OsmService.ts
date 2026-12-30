@@ -17,11 +17,16 @@ export interface StreetNetwork {
   smallStreets: OsmWay[];
   /** Big roads (highways, main roads) that points must keep away from */
   bigRoads: OsmWay[];
+  /** Street name label lines (OpenMapTiles keeps names in a separate layer) */
+  labels: StreetLabel[];
+}
+
+export interface StreetLabel {
+  name: string;
+  geometry: Coordinates[];
 }
 
 const TILE_ZOOM = 14; // Highest zoom with full street detail (~2.4km tiles)
-// Max distance between a street and its name label line
-const NAME_MATCH_METERS = 15;
 
 /**
  * OpenStreetMap street data from OpenFreeMap vector tiles (OpenMapTiles
@@ -56,8 +61,8 @@ export class OsmService {
 
     const smallTypes = new Set<string>(CONFIG.SMALL_STREET_CLASSES);
     const bigTypes = new Set<string>(CONFIG.BIG_ROAD_CLASSES);
-    const network: StreetNetwork = { smallStreets: [], bigRoads: [] };
-    const labels: Array<{ name: string; geometry: Coordinates[] }> = [];
+    const labels: StreetLabel[] = [];
+    const network: StreetNetwork = { smallStreets: [], bigRoads: [], labels };
     let nextId = 1;
 
     for (const { x, y, tile } of decoded) {
@@ -93,13 +98,14 @@ export class OsmService {
     }
 
     // Street names live in a separate layer: give each small street the
-    // name of the label line running along it
+    // name of the label line running along it (a fallback: candidate points
+    // are named by the labels at the point itself, see streetCandidates)
     for (const way of network.smallStreets) {
       const mid = way.geometry[Math.floor(way.geometry.length / 2)];
       let best: { name: string; distance: number } | null = null;
       for (const label of labels) {
         const distance = distanceToPolyline(mid, label.geometry);
-        if (distance <= NAME_MATCH_METERS && (!best || distance < best.distance)) {
+        if (distance <= CONFIG.STREET_NAME_MATCH_METERS && (!best || distance < best.distance)) {
           best = { name: label.name, distance };
         }
       }
